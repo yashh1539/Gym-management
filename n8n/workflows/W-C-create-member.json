@@ -1,0 +1,165 @@
+{
+  "name": "W-C - Create Member",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/members",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "webhook_create_member",
+      "name": "Webhook POST /gym/members",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": "W0-verify-session"
+      },
+      "id": "verify_session",
+      "name": "Verify Session Sub-workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('Webhook POST /gym/members').first().json.body || {};\n\nfunction addMonths(isoDate, months) {\n  const [y, m, d] = isoDate.split('-').map(Number);\n  const total = (m - 1) + months;\n  const ny = y + Math.floor(total / 12);\n  const nm = total % 12;\n  const lastDay = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();\n  return ny + '-' + String(nm + 1).padStart(2, '0') + '-' + String(Math.min(d, lastDay)).padStart(2, '0');\n}\n\nfunction normPhone(raw) {\n  let p = String(raw || '').replace(/\\D/g, '');\n  if (p.length === 12 && p.startsWith('91')) p = p.slice(2);\n  if (p.length === 11 && p.startsWith('0')) p = p.slice(1);\n  return /^[6-9]\\d{9}$/.test(p) ? '91' + p : null;\n}\n\nconst PLAN_MONTHS = { 'Monthly': 1, 'Quarterly': 3, 'Half-yearly': 6, 'Yearly': 12 };\n\nconst name = String(body.name || '').trim();\nif (name.length < 2 || name.length > 80) {\n  throw new Error('400: VALIDATION_ERROR - Name must be 2-80 characters');\n}\n\nconst plan = body.plan;\nif (!PLAN_MONTHS[plan]) {\n  throw new Error('400: VALIDATION_ERROR - Invalid plan');\n}\nconst plan_months = PLAN_MONTHS[plan];\n\nconst fee = Number(body.fee);\nif (!Number.isInteger(fee) || fee < 0 || fee > 100000) {\n  throw new Error('400: VALIDATION_ERROR - Fee must be integer 0-100000');\n}\n\nconst startDate = body.start_date;\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(startDate)) {\n  throw new Error('400: VALIDATION_ERROR - Invalid start_date');\n}\n\nlet phone = null;\nif (body.phone) {\n  phone = normPhone(body.phone);\n  if (!phone) {\n    throw new Error('400: VALIDATION_ERROR - Invalid phone number');\n  }\n}\n\nconst expiry_date = addMonths(startDate, plan_months);\nconst today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\n\nreturn {\n  name,\n  phone,\n  plan,\n  plan_months,\n  fee,\n  start_date: startDate,\n  expiry_date,\n  paid_now: !!body.paid_now,\n  payment_mode: body.payment_mode || 'Cash',\n  consent_whatsapp: !!body.consent_whatsapp,\n  consent_date: body.consent_whatsapp ? today : null,\n  allow_shared_phone: !!body.allow_shared_phone,\n  today\n};"
+      },
+      "id": "code_validate_member",
+      "name": "Validate & Compute Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Members"
+      },
+      "id": "sheets_read_for_dups",
+      "name": "Google Sheets Read Existing",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const validated = $('Validate & Compute Fields').first().json;\nconst existingRows = $input.all().map(i => i.json);\n\n// Duplicate phone check\nif (validated.phone && !validated.allow_shared_phone) {\n  const dup = existingRows.find(r => r.phone === validated.phone);\n  if (dup) {\n    return {\n      error: true,\n      code: 'DUPLICATE_PHONE',\n      message: `Phone number is already registered to ${dup.name}`,\n      fields: { existing_name: dup.name, existing_member_id: dup.member_id }\n    };\n  }\n}\n\n// Compute max sequential member_id (e.g. GYM-001, GYM-002)\nlet maxNum = 0;\nfor (const r of existingRows) {\n  const match = String(r.member_id || '').match(/GYM-(\\d+)/);\n  if (match) {\n    const n = parseInt(match[1], 10);\n    if (n > maxNum) maxNum = n;\n  }\n}\n\nconst member_id = `GYM-${String(maxNum + 1).padStart(3, '0')}`;\nconst uuid = require('crypto').randomUUID();\nconst payment_ref = validated.paid_now ? `manual-${uuid}` : null;\n\nreturn {\n  member_id,\n  name: validated.name,\n  phone: validated.phone || '',\n  plan: validated.plan,\n  plan_months: validated.plan_months,\n  fee: validated.fee,\n  start_date: validated.start_date,\n  expiry_date: validated.expiry_date,\n  payment_status: validated.paid_now ? 'Paid' : 'Pending',\n  last_payment_date: validated.paid_now ? validated.today : '',\n  last_reminder_date: '',\n  last_payment_ref: payment_ref || '',\n  consent_whatsapp: validated.consent_whatsapp ? 'Yes' : 'No',\n  consent_date: validated.consent_date || '',\n  paid_now: validated.paid_now,\n  payment_mode: validated.payment_mode,\n  today: validated.today,\n  uuid\n};"
+      },
+      "id": "code_generate_id",
+      "name": "Check Dup & Generate ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ !!$json.error }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if_duplicate",
+      "name": "IF Duplicate Error",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: { code: $json.code, message: $json.message, fields: $json.fields }, request_id: require('crypto').randomUUID() }) }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "respond_409",
+      "name": "Respond 409 Conflict",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1560, 200]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetName": "Members",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "member_id": "={{ $json.member_id }}",
+            "name": "={{ $json.name }}",
+            "phone": "={{ $json.phone }}",
+            "plan": "={{ $json.plan }}",
+            "plan_months": "={{ $json.plan_months }}",
+            "fee": "={{ $json.fee }}",
+            "start_date": "={{ $json.start_date }}",
+            "expiry_date": "={{ $json.expiry_date }}",
+            "payment_status": "={{ $json.payment_status }}",
+            "last_payment_date": "={{ $json.last_payment_date }}",
+            "last_reminder_date": "",
+            "last_payment_ref": "={{ $json.last_payment_ref }}",
+            "consent_whatsapp": "={{ $json.consent_whatsapp }}",
+            "consent_date": "={{ $json.consent_date }}"
+          }
+        }
+      },
+      "id": "sheets_append_member",
+      "name": "Google Sheets Append Member",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1560, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, data: $('Check Dup & Generate ID').first().json, request_id: require('crypto').randomUUID() }) }}",
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "id": "respond_201",
+      "name": "Respond 201 Created",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1780, 400]
+    }
+  ],
+  "connections": {
+    "Webhook POST /gym/members": {
+      "main": [[{ "node": "Verify Session Sub-workflow", "type": "main", "index": 0 }]]
+    },
+    "Verify Session Sub-workflow": {
+      "main": [[{ "node": "Validate & Compute Fields", "type": "main", "index": 0 }]]
+    },
+    "Validate & Compute Fields": {
+      "main": [[{ "node": "Google Sheets Read Existing", "type": "main", "index": 0 }]]
+    },
+    "Google Sheets Read Existing": {
+      "main": [[{ "node": "Check Dup & Generate ID", "type": "main", "index": 0 }]]
+    },
+    "Check Dup & Generate ID": {
+      "main": [[{ "node": "IF Duplicate Error", "type": "main", "index": 0 }]]
+    },
+    "IF Duplicate Error": {
+      "main": [
+        [{ "node": "Respond 409 Conflict", "type": "main", "index": 0 }],
+        [{ "node": "Google Sheets Append Member", "type": "main", "index": 0 }]
+      ]
+    },
+    "Google Sheets Append Member": {
+      "main": [[{ "node": "Respond 201 Created", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

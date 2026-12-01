@@ -1,0 +1,79 @@
+{
+  "name": "W-B - Get Members",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "gym/members",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "webhook_get_members",
+      "name": "Webhook GET /gym/members",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": "W0-verify-session"
+      },
+      "id": "verify_session",
+      "name": "Verify Session Sub-workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Members"
+      },
+      "id": "sheets_get_all_members",
+      "name": "Google Sheets Read All Members",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\n\nfunction daysDiff(start, end) {\n  const s = new Date(start + 'T00:00:00Z');\n  const e = new Date(end + 'T00:00:00Z');\n  return Math.round((e.getTime() - s.getTime()) / 86400000);\n}\n\nfunction deriveStatus(expiryDate) {\n  const diff = daysDiff(today, expiryDate);\n  if (diff < 0) return 'Expired';\n  if (diff <= 3) return 'Expiring';\n  return 'Active';\n}\n\nconst items = $input.all().map(item => {\n  const m = item.json;\n  return {\n    member_id: m.member_id,\n    name: m.name,\n    phone: m.phone || null,\n    plan: m.plan,\n    plan_months: Number(m.plan_months || 1),\n    fee: Number(m.fee || 0),\n    start_date: m.start_date,\n    expiry_date: m.expiry_date,\n    payment_status: m.payment_status,\n    last_payment_date: m.last_payment_date || null,\n    last_reminder_date: m.last_reminder_date || null,\n    last_payment_ref: m.last_payment_ref || null,\n    consent_whatsapp: m.consent_whatsapp === 'Yes' || m.consent_whatsapp === true,\n    consent_date: m.consent_date || null,\n    status: deriveStatus(m.expiry_date)\n  };\n});\n\nreturn {\n  ok: true,\n  data: items,\n  request_id: require('crypto').randomUUID()\n};"
+      },
+      "id": "code_derive_status",
+      "name": "Normalize & Derive Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "respond_members",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Webhook GET /gym/members": {
+      "main": [[{ "node": "Verify Session Sub-workflow", "type": "main", "index": 0 }]]
+    },
+    "Verify Session Sub-workflow": {
+      "main": [[{ "node": "Google Sheets Read All Members", "type": "main", "index": 0 }]]
+    },
+    "Google Sheets Read All Members": {
+      "main": [[{ "node": "Normalize & Derive Status", "type": "main", "index": 0 }]]
+    },
+    "Normalize & Derive Status": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

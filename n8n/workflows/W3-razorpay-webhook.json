@@ -1,0 +1,181 @@
+{
+  "name": "W3 - Razorpay Webhook",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/razorpay/webhook",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "webhook_razorpay",
+      "name": "Webhook Razorpay",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst rawBody = $json.rawBody || JSON.stringify($json.body || {});\nconst headers = $json.headers || {};\nconst signature = headers['x-razorpay-signature'] || '';\nconst secret = $env.RAZORPAY_WEBHOOK_SECRET || 'gym-razorpay-webhook-secret';\n\nconst expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');\n\nif (!signature || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {\n  throw new Error('400: BAD_SIGNATURE - Razorpay signature verification failed');\n}\n\nconst payload = typeof $json.body === 'string' ? JSON.parse($json.body) : $json.body;\n\n// Check event\nif (payload.event !== 'payment_link.paid') {\n  return { ignored: true, event: payload.event };\n}\n\nconst paymentEntity = payload.payload?.payment_link?.entity || {};\nconst member_id = paymentEntity.reference_id; // Gym member_id convention\nconst amount = paymentEntity.amount_paid ? Math.round(paymentEntity.amount_paid / 100) : 0;\nconst payment_ref = paymentEntity.id || `rp-${require('crypto').randomUUID()}`;\n\nif (!member_id) {\n  return { ignored: true, reason: 'missing_reference_id' };\n}\n\nreturn {\n  ignored: false,\n  member_id,\n  amount,\n  payment_ref,\n  mode: 'Razorpay'\n};"
+      },
+      "id": "code_verify_signature",
+      "name": "Verify HMAC on Raw Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.ignored }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if_ignored",
+      "name": "IF Ignored / Non-payment Event",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ignored' }) }}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "respond_ignored",
+      "name": "Respond 200 (Acknowledge Razorpay)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "sheetName": "Members",
+        "lookupColumn": "member_id",
+        "lookupValue": "={{ $json.member_id }}"
+      },
+      "id": "sheets_lookup_member",
+      "name": "Lookup Member",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Payments"
+      },
+      "id": "sheets_read_payments",
+      "name": "Check Payments Idempotency",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1120, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $('Verify HMAC on Raw Body').first().json;\nconst member = $('Lookup Member').first().json;\nconst payments = $input.all().map(i => i.json);\n\nfunction addMonths(isoDate, months) {\n  const [y, m, d] = isoDate.split('-').map(Number);\n  const total = (m - 1) + months;\n  const ny = y + Math.floor(total / 12);\n  const nm = total % 12;\n  const lastDay = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();\n  return ny + '-' + String(nm + 1).padStart(2, '0') + '-' + String(Math.min(d, lastDay)).padStart(2, '0');\n}\n\n// Idempotency: has this payment_ref already been recorded?\nconst existing = payments.find(p => p.payment_ref === event.payment_ref);\nif (existing) {\n  return { duplicate: true };\n}\n\nconst today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\nconst isFirstPayment = !member.last_payment_date;\nlet new_expiry = member.expiry_date;\n\nif (!isFirstPayment) {\n  const base = member.expiry_date >= today ? member.expiry_date : today;\n  new_expiry = addMonths(base, Number(member.plan_months || 1));\n}\n\nconst payment_id = `PAY-${String(payments.length + 1).padStart(3, '0')}`;\n\nreturn {\n  duplicate: false,\n  payment_id,\n  member_id: member.member_id,\n  amount: event.amount,\n  mode: 'Razorpay',\n  payment_ref: event.payment_ref,\n  paid_on: today,\n  recorded_by: 'razorpay_webhook',\n  new_expiry,\n  today\n};"
+      },
+      "id": "code_compute_rp_payment",
+      "name": "Compute Razorpay Expiry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 400]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "sheetName": "Members",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "payment_status": "Paid",
+            "expiry_date": "={{ $json.new_expiry }}",
+            "last_payment_date": "={{ $json.today }}",
+            "last_payment_ref": "={{ $json.payment_ref }}"
+          }
+        }
+      },
+      "id": "sheets_update_rp_member",
+      "name": "Update Member Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1560, 400]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetName": "Payments",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "payment_id": "={{ $json.payment_id }}",
+            "member_id": "={{ $json.member_id }}",
+            "amount": "={{ $json.amount }}",
+            "mode": "Razorpay",
+            "payment_ref": "={{ $json.payment_ref }}",
+            "paid_on": "={{ $json.paid_on }}",
+            "recorded_by": "razorpay_webhook",
+            "created_at": "={{ new Date().toISOString() }}"
+          }
+        }
+      },
+      "id": "sheets_append_rp_payment",
+      "name": "Append Payment Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1780, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'success' }) }}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "respond_rp_200",
+      "name": "Respond 200 to Razorpay",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2000, 400]
+    }
+  ],
+  "connections": {
+    "Webhook Razorpay": {
+      "main": [[{ "node": "Verify HMAC on Raw Body", "type": "main", "index": 0 }]]
+    },
+    "Verify HMAC on Raw Body": {
+      "main": [[{ "node": "IF Ignored / Non-payment Event", "type": "main", "index": 0 }]]
+    },
+    "IF Ignored / Non-payment Event": {
+      "main": [
+        [{ "node": "Respond 200 (Acknowledge Razorpay)", "type": "main", "index": 0 }],
+        [{ "node": "Lookup Member", "type": "main", "index": 0 }]
+      ]
+    },
+    "Lookup Member": {
+      "main": [[{ "node": "Check Payments Idempotency", "type": "main", "index": 0 }]]
+    },
+    "Check Payments Idempotency": {
+      "main": [[{ "node": "Compute Razorpay Expiry", "type": "main", "index": 0 }]]
+    },
+    "Compute Razorpay Expiry": {
+      "main": [[{ "node": "Update Member Row", "type": "main", "index": 0 }]]
+    },
+    "Update Member Row": {
+      "main": [[{ "node": "Append Payment Row", "type": "main", "index": 0 }]]
+    },
+    "Append Payment Row": {
+      "main": [[{ "node": "Respond 200 to Razorpay", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

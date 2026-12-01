@@ -1,0 +1,132 @@
+{
+  "name": "W2 - Expiry Reminder (Daily 09:00 IST)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "schedule_reminder",
+      "name": "Schedule 09:00 IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Settings"
+      },
+      "id": "sheets_read_settings",
+      "name": "Read Settings",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [460, 200]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Members"
+      },
+      "id": "sheets_read_members",
+      "name": "Read Members",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const settingsRows = $('Read Settings').all().map(i => i.json);\nconst members = $('Read Members').all().map(i => i.json);\n\n// Read remind_days (default [3, 0])\nconst remindSetting = settingsRows.find(s => s.key === 'remind_days');\nconst remindDays = remindSetting ? remindSetting.value.split(',').map(n => parseInt(n.trim(), 10)) : [3, 0];\n\nconst today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\n\nfunction daysDiff(start, end) {\n  const s = new Date(start + 'T00:00:00Z');\n  const e = new Date(end + 'T00:00:00Z');\n  return Math.round((e.getTime() - s.getTime()) / 86400000);\n}\n\n// Filter: valid phone + consent + not reminded today + daysDiff in remindDays\nconst seenPhones = new Set();\nconst toRemind = [];\n\nfor (const m of members) {\n  if (!m.phone || !/^[6-9]\\d{9}$|^91[6-9]\\d{9}$/.test(m.phone)) continue;\n  const consent = m.consent_whatsapp === 'Yes' || m.consent_whatsapp === true;\n  if (!consent) continue;\n  if (m.last_reminder_date === today) continue;\n  if (!m.expiry_date) continue;\n\n  const diff = daysDiff(today, m.expiry_date);\n  if (remindDays.includes(diff)) {\n    const p = m.phone.startsWith('91') ? m.phone : '91' + m.phone;\n    if (!seenPhones.has(p)) {\n      seenPhones.add(p);\n      toRemind.push({\n        member_id: m.member_id,\n        name: m.name,\n        phone: p,\n        expiry_date: m.expiry_date,\n        days_left: diff,\n        today\n      });\n    }\n  }\n}\n\nreturn toRemind;"
+      },
+      "id": "code_filter_reminders",
+      "name": "Filter Consenting Members Due",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "split_in_batches",
+      "name": "Split In Batches (Size 1)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "sendTemplate",
+        "phoneNumberId": "={{ $env.WHATSAPP_PHONE_NUMBER_ID }}",
+        "recipientPhoneNumber": "={{ $json.phone }}",
+        "templateName": "gym_expiry_reminder",
+        "templateLanguage": "en",
+        "components": {
+          "body": [
+            { "type": "text", "text": "={{ $json.name }}" },
+            { "type": "text", "text": "={{ $json.expiry_date }}" }
+          ]
+        }
+      },
+      "id": "whatsapp_send_template",
+      "name": "WhatsApp Cloud Send Template",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [1120, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "sheetName": "Members",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "last_reminder_date": "={{ $('Filter Consenting Members Due').first().json.today }}"
+          }
+        }
+      },
+      "id": "sheets_update_reminder_date",
+      "name": "Update Last Reminder Date",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Schedule 09:00 IST": {
+      "main": [
+        [{ "node": "Read Settings", "type": "main", "index": 0 }],
+        [{ "node": "Read Members", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Settings": {
+      "main": [[{ "node": "Filter Consenting Members Due", "type": "main", "index": 0 }]]
+    },
+    "Read Members": {
+      "main": [[{ "node": "Filter Consenting Members Due", "type": "main", "index": 1 }]]
+    },
+    "Filter Consenting Members Due": {
+      "main": [[{ "node": "Split In Batches (Size 1)", "type": "main", "index": 0 }]]
+    },
+    "Split In Batches (Size 1)": {
+      "main": [[{ "node": "WhatsApp Cloud Send Template", "type": "main", "index": 0 }]]
+    },
+    "WhatsApp Cloud Send Template": {
+      "main": [[{ "node": "Update Last Reminder Date", "type": "main", "index": 0 }]]
+    },
+    "Update Last Reminder Date": {
+      "main": [[{ "node": "Split In Batches (Size 1)", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

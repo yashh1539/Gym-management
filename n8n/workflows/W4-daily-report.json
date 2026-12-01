@@ -1,0 +1,87 @@
+{
+  "name": "W4 - Daily Owner Report (08:00 IST)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "schedule_daily_report",
+      "name": "Schedule 08:00 IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Members"
+      },
+      "id": "sheets_read_members",
+      "name": "Read Members",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [460, 200]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Payments"
+      },
+      "id": "sheets_read_payments",
+      "name": "Read Payments",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const members = $('Read Members').all().map(i => i.json);\nconst payments = $('Read Payments').all().map(i => i.json);\n\nconst today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\nconst thisMonth = today.slice(0, 7);\n\nfunction daysDiff(start, end) {\n  const s = new Date(start + 'T00:00:00Z');\n  const e = new Date(end + 'T00:00:00Z');\n  return Math.round((e.getTime() - s.getTime()) / 86400000);\n}\n\nlet active = 0;\nlet expiring7 = 0;\nlet expired = 0;\nlet pending = 0;\n\nfor (const m of members) {\n  if (!m.expiry_date) continue;\n  const diff = daysDiff(today, m.expiry_date);\n  if (diff < 0) expired++;\n  else if (diff <= 7) expiring7++;\n  if (diff >= 0) active++;\n  if (m.payment_status === 'Pending') pending++;\n}\n\nlet collectedToday = 0;\nlet collectedMonth = 0;\n\nfor (const p of payments) {\n  const amt = Number(p.amount || 0);\n  if (p.paid_on === today) collectedToday += amt;\n  if (String(p.paid_on || '').startsWith(thisMonth)) collectedMonth += amt;\n}\n\nreturn {\n  today,\n  total: members.length,\n  active,\n  expiring7,\n  expired,\n  pending,\n  collectedToday,\n  collectedMonth\n};"
+      },
+      "id": "code_compile_daily_stats",
+      "name": "Compile Daily Statistics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.REPORT_FROM_EMAIL || 'reports@gymmanager.local' }}",
+        "toEmail": "={{ $env.OWNER_EMAIL || 'owner@gymmanager.local' }}",
+        "subject": "=[GymManager] Daily Summary for {{ $json.today }}",
+        "text": "=Good morning!\n\nHere is your daily gym performance summary for {{ $json.today }}:\n\n- Active Members: {{ $json.active }}\n- Due for Renewal (Next 7 Days): {{ $json.expiring7 }}\n- Expired Members: {{ $json.expired }}\n- Pending Payment Status: {{ $json.pending }}\n\nCollections:\n- Collected Today: ₹{{ $json.collectedToday.toLocaleString('en-IN') }}\n- Month-to-date: ₹{{ $json.collectedMonth.toLocaleString('en-IN') }}\n\nTotal Registered Members: {{ $json.total }}\n\nLog in to your Gym Manager App to take action on upcoming renewals.\nHave a productive day!"
+      },
+      "id": "email_owner_report",
+      "name": "Send Email to Owner",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "Schedule 08:00 IST": {
+      "main": [
+        [{ "node": "Read Members", "type": "main", "index": 0 }],
+        [{ "node": "Read Payments", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Members": {
+      "main": [[{ "node": "Compile Daily Statistics", "type": "main", "index": 0 }]]
+    },
+    "Read Payments": {
+      "main": [[{ "node": "Compile Daily Statistics", "type": "main", "index": 1 }]]
+    },
+    "Compile Daily Statistics": {
+      "main": [[{ "node": "Send Email to Owner", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

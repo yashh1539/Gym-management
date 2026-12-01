@@ -1,0 +1,112 @@
+{
+  "name": "W-H - Consent Management",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/members/consent",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "webhook_consent",
+      "name": "Webhook POST /gym/members/consent",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": "W0-verify-session"
+      },
+      "id": "verify_session",
+      "name": "Verify Session Sub-workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('Webhook POST /gym/members/consent').first().json.body || {};\nconst member_id = body.member_id;\nif (!member_id) {\n  throw new Error('400: VALIDATION_ERROR - member_id required');\n}\n\nconst consent = !!body.consent_whatsapp;\nconst today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\n\nreturn {\n  member_id,\n  consent_whatsapp: consent ? 'Yes' : 'No',\n  consent_date: today,\n  user_id: $('Verify Session Sub-workflow').first().json.uid\n};"
+      },
+      "id": "code_prepare_consent",
+      "name": "Prepare Consent Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "sheetName": "Members",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "consent_whatsapp": "={{ $json.consent_whatsapp }}",
+            "consent_date": "={{ $json.consent_date }}"
+          }
+        }
+      },
+      "id": "sheets_update_consent",
+      "name": "Update Member Consent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetName": "AuditLog",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ts": "={{ new Date().toISOString() }}",
+            "user_id": "={{ $json.user_id }}",
+            "action": "UPDATE_CONSENT",
+            "member_id": "={{ $json.member_id }}",
+            "before": "N/A",
+            "after": "={{ $json.consent_whatsapp }}",
+            "request_id": "={{ require('crypto').randomUUID() }}"
+          }
+        }
+      },
+      "id": "sheets_audit_consent",
+      "name": "Log Audit Consent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, data: { updated: true, member_id: $json.member_id }, request_id: require('crypto').randomUUID() }) }}"
+      },
+      "id": "respond_consent",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Webhook POST /gym/members/consent": {
+      "main": [[{ "node": "Verify Session Sub-workflow", "type": "main", "index": 0 }]]
+    },
+    "Verify Session Sub-workflow": {
+      "main": [[{ "node": "Prepare Consent Data", "type": "main", "index": 0 }]]
+    },
+    "Prepare Consent Data": {
+      "main": [[{ "node": "Update Member Consent", "type": "main", "index": 0 }]]
+    },
+    "Update Member Consent": {
+      "main": [[{ "node": "Log Audit Consent", "type": "main", "index": 0 }]]
+    },
+    "Log Audit Consent": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

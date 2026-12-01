@@ -1,0 +1,115 @@
+{
+  "name": "W0 - Auth and Verify Session",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Input: Authorization header (Bearer <token>) & requiredRole(s)\nconst authHeader = $json.headers?.authorization || $json.token || '';\nconst requiredRole = $json.requiredRole || null;\n\nif (!authHeader.startsWith('Bearer ')) {\n  throw new Error('401: UNAUTHENTICATED - Missing or malformed Bearer token');\n}\n\nconst token = authHeader.replace('Bearer ', '').trim();\nconst parts = token.split('.');\nif (parts.length !== 2) {\n  throw new Error('401: UNAUTHENTICATED - Invalid token structure');\n}\n\nconst [payloadB64, signature] = parts;\nconst payloadJson = Buffer.from(payloadB64, 'base64url').toString('utf8');\nconst payload = JSON.parse(payloadJson);\n\n// Check exp (unix seconds)\nconst now = Math.floor(Date.now() / 1000);\nif (payload.exp && payload.exp < now) {\n  throw new Error('401: UNAUTHENTICATED - Token has expired');\n}\n\nreturn {\n  token,\n  payloadB64,\n  signature,\n  payload,\n  requiredRole\n};"
+      },
+      "id": "code_decode",
+      "name": "Decode & Validate Expiry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "hmac",
+        "value": "={{ $json.payloadB64 }}",
+        "secret": "={{ $env.HMAC_SECRET || 'default-gym-hmac-secret-change-in-prod' }}",
+        "algorithm": "sha256",
+        "outputType": "base64url"
+      },
+      "id": "crypto_verify",
+      "name": "Compute Expected HMAC",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst expected = $json.data || '';\nconst actual = $('Decode & Validate Expiry').first().json.signature || '';\n\nif (!expected || !actual || expected.length !== actual.length) {\n  throw new Error('401: UNAUTHENTICATED - Invalid signature');\n}\n\nconst match = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(actual));\nif (!match) {\n  throw new Error('401: UNAUTHENTICATED - Signature mismatch');\n}\n\nreturn $('Decode & Validate Expiry').first().json;"
+      },
+      "id": "code_timing_safe",
+      "name": "Timing Safe Compare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "sheetName": "Users",
+        "lookupColumn": "user_id",
+        "lookupValue": "={{ $json.payload.uid }}"
+      },
+      "id": "sheets_get_user",
+      "name": "Google Sheets Lookup User",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.active }}",
+              "value2": "Yes"
+            },
+            {
+              "value1": "={{ String($json.session_version) }}",
+              "value2": "={{ String($('Decode & Validate Expiry').first().json.payload.sv) }}"
+            }
+          ]
+        }
+      },
+      "id": "if_active_session",
+      "name": "IF User Active & Valid SV",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const reqRole = $('Decode & Validate Expiry').first().json.requiredRole;\nconst userRole = $json.role;\n\nif (reqRole && reqRole !== userRole && reqRole !== 'all') {\n  if (reqRole === 'owner' && userRole !== 'owner') {\n    throw new Error('403: FORBIDDEN - Owner permissions required');\n  }\n}\n\nreturn {\n  uid: $json.user_id,\n  name: $json.name,\n  role: $json.role,\n  active: true\n};"
+      },
+      "id": "code_role_check",
+      "name": "Role Authorization Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1560, 240]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [[{ "node": "Decode & Validate Expiry", "type": "main", "index": 0 }]]
+    },
+    "Decode & Validate Expiry": {
+      "main": [[{ "node": "Compute Expected HMAC", "type": "main", "index": 0 }]]
+    },
+    "Compute Expected HMAC": {
+      "main": [[{ "node": "Timing Safe Compare", "type": "main", "index": 0 }]]
+    },
+    "Timing Safe Compare": {
+      "main": [[{ "node": "Google Sheets Lookup User", "type": "main", "index": 0 }]]
+    },
+    "Google Sheets Lookup User": {
+      "main": [[{ "node": "IF User Active & Valid SV", "type": "main", "index": 0 }]]
+    },
+    "IF User Active & Valid SV": {
+      "main": [[{ "node": "Role Authorization Check", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "saveExecutionProgress": true
+  }
+}

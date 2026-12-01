@@ -1,0 +1,79 @@
+{
+  "name": "W-F - Renewals",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "gym/renewals",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "webhook_renewals",
+      "name": "Webhook GET /gym/renewals",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": "W0-verify-session"
+      },
+      "id": "verify_session",
+      "name": "Verify Session Sub-workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Members"
+      },
+      "id": "sheets_read_members",
+      "name": "Read All Members",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const query = $('Webhook GET /gym/renewals').first().json.query || {};\nconst days = parseInt(query.days || '7', 10);\nconst today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\n\nfunction daysDiff(start, end) {\n  const s = new Date(start + 'T00:00:00Z');\n  const e = new Date(end + 'T00:00:00Z');\n  return Math.round((e.getTime() - s.getTime()) / 86400000);\n}\n\nfunction deriveStatus(expiryDate) {\n  const diff = daysDiff(today, expiryDate);\n  if (diff < 0) return 'Expired';\n  if (diff <= 3) return 'Expiring';\n  return 'Active';\n}\n\nconst items = $input.all().map(i => i.json);\n\n// Filter: today <= expiry <= today + days OR expired in last 30 days (-30 <= diff < 0)\nconst filtered = items.filter(m => {\n  if (!m.expiry_date) return false;\n  const diff = daysDiff(today, m.expiry_date);\n  return (diff >= 0 && diff <= days) || (diff < 0 && diff >= -30);\n}).map(m => ({\n  member_id: m.member_id,\n  name: m.name,\n  phone: m.phone || null,\n  plan: m.plan,\n  plan_months: Number(m.plan_months || 1),\n  fee: Number(m.fee || 0),\n  start_date: m.start_date,\n  expiry_date: m.expiry_date,\n  payment_status: m.payment_status,\n  consent_whatsapp: m.consent_whatsapp === 'Yes' || m.consent_whatsapp === true,\n  status: deriveStatus(m.expiry_date)\n}));\n\n// Sort soonest expiring first\nfiltered.sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));\n\nreturn {\n  ok: true,\n  data: filtered,\n  request_id: require('crypto').randomUUID()\n};"
+      },
+      "id": "code_filter_renewals",
+      "name": "Filter Renewals Due",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "respond_renewals",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Webhook GET /gym/renewals": {
+      "main": [[{ "node": "Verify Session Sub-workflow", "type": "main", "index": 0 }]]
+    },
+    "Verify Session Sub-workflow": {
+      "main": [[{ "node": "Read All Members", "type": "main", "index": 0 }]]
+    },
+    "Read All Members": {
+      "main": [[{ "node": "Filter Renewals Due", "type": "main", "index": 0 }]]
+    },
+    "Filter Renewals Due": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

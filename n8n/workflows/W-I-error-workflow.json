@@ -1,0 +1,47 @@
+{
+  "name": "W-I - Error Trigger and Alert Workflow",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "error_trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const errData = $json;\n\n// Mask any sensitive info or raw tokens\nconst workflowName = errData.workflow?.name || 'Unknown Workflow';\nconst nodeName = errData.execution?.lastNodeExecuted || 'Unknown Node';\nconst errorMessage = errData.execution?.error?.message || 'Unexpected failure';\nconst execUrl = errData.execution?.url || 'N/A';\n\nreturn {\n  workflowName,\n  nodeName,\n  errorMessage,\n  execUrl,\n  ts: new Date().toISOString()\n};"
+      },
+      "id": "code_format_error",
+      "name": "Format Error Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.ALERT_FROM_EMAIL || 'alerts@gymmanager.local' }}",
+        "toEmail": "={{ $env.FREELANCER_EMAIL || 'support@gymmanager.local' }}, {{ $env.OWNER_EMAIL || 'owner@gymmanager.local' }}",
+        "subject": "=[GymManager Alert] Workflow Failure: {{ $json.workflowName }}",
+        "text": "=A workflow execution failed in Gym Manager.\n\nWorkflow: {{ $json.workflowName }}\nNode: {{ $json.nodeName }}\nError Message: {{ $json.errorMessage }}\nExecution URL: {{ $json.execUrl }}\nTimestamp: {{ $json.ts }}\n\nPlease check n8n executions logs."
+      },
+      "id": "email_alert",
+      "name": "Send Email Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [680, 300]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [[{ "node": "Format Error Alert", "type": "main", "index": 0 }]]
+    },
+    "Format Error Alert": {
+      "main": [[{ "node": "Send Email Alert", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

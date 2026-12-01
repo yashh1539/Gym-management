@@ -1,0 +1,181 @@
+{
+  "name": "W-E - Record Payment",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/payments",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "webhook_payment",
+      "name": "Webhook POST /gym/payments",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": "W0-verify-session"
+      },
+      "id": "verify_session",
+      "name": "Verify Session Sub-workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "sheetName": "Members",
+        "lookupColumn": "member_id",
+        "lookupValue": "={{ $json.body.member_id }}"
+      },
+      "id": "sheets_lookup_member",
+      "name": "Lookup Member",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Payments"
+      },
+      "id": "sheets_read_payments",
+      "name": "Read Payments For Idempotency",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('Webhook POST /gym/payments').first().json.body;\nconst member = $('Lookup Member').first().json;\nconst existingPayments = $input.all().map(i => i.json);\n\nfunction addMonths(isoDate, months) {\n  const [y, m, d] = isoDate.split('-').map(Number);\n  const total = (m - 1) + months;\n  const ny = y + Math.floor(total / 12);\n  const nm = total % 12;\n  const lastDay = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();\n  return ny + '-' + String(nm + 1).padStart(2, '0') + '-' + String(Math.min(d, lastDay)).padStart(2, '0');\n}\n\nconst today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });\nconst payment_ref = body.payment_ref || `manual-${require('crypto').randomUUID()}`;\n\n// Idempotency: check if payment_ref exists anywhere in Payments tab\nconst dup = existingPayments.find(p => p.payment_ref === payment_ref);\nif (dup) {\n  return {\n    duplicate: true,\n    member_id: member.member_id,\n    payment_status: member.payment_status,\n    expiry_date: member.expiry_date,\n    receipt_no: dup.payment_id\n  };\n}\n\n// Compute new expiry\nconst isFirstPayment = !member.last_payment_date;\nlet new_expiry = member.expiry_date;\n\nif (!isFirstPayment) {\n  const base = member.expiry_date >= today ? member.expiry_date : today;\n  const months = Number(member.plan_months || 1);\n  new_expiry = addMonths(base, months);\n}\n\nconst payment_id = `PAY-${String(existingPayments.length + 1).padStart(3, '0')}`;\n\nreturn {\n  duplicate: false,\n  payment_id,\n  member_id: member.member_id,\n  amount: Number(body.amount),\n  mode: body.mode || 'Cash',\n  payment_ref,\n  paid_on: today,\n  recorded_by: $('Verify Session Sub-workflow').first().json.uid,\n  new_expiry,\n  today\n};"
+      },
+      "id": "code_compute_payment",
+      "name": "Check Idempotency & Compute Expiry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.duplicate }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if_duplicate_payment",
+      "name": "IF Duplicate Payment",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, data: $json, request_id: require('crypto').randomUUID() }) }}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "respond_duplicate_200",
+      "name": "Respond 200 Duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1560, 200]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "sheetName": "Members",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "payment_status": "Paid",
+            "expiry_date": "={{ $json.new_expiry }}",
+            "last_payment_date": "={{ $json.today }}",
+            "last_payment_ref": "={{ $json.payment_ref }}"
+          }
+        }
+      },
+      "id": "sheets_update_member_expiry",
+      "name": "Update Member Expiry & Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1560, 400]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetName": "Payments",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "payment_id": "={{ $json.payment_id }}",
+            "member_id": "={{ $json.member_id }}",
+            "amount": "={{ $json.amount }}",
+            "mode": "={{ $json.mode }}",
+            "payment_ref": "={{ $json.payment_ref }}",
+            "paid_on": "={{ $json.paid_on }}",
+            "recorded_by": "={{ $json.recorded_by }}",
+            "created_at": "={{ new Date().toISOString() }}"
+          }
+        }
+      },
+      "id": "sheets_append_payment",
+      "name": "Append Payments Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1780, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, data: { member_id: $json.member_id, payment_status: 'Paid', expiry_date: $json.new_expiry, receipt_no: $json.payment_id }, request_id: require('crypto').randomUUID() }) }}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "respond_payment_success",
+      "name": "Respond Payment Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2000, 400]
+    }
+  ],
+  "connections": {
+    "Webhook POST /gym/payments": {
+      "main": [[{ "node": "Verify Session Sub-workflow", "type": "main", "index": 0 }]]
+    },
+    "Verify Session Sub-workflow": {
+      "main": [[{ "node": "Lookup Member", "type": "main", "index": 0 }]]
+    },
+    "Lookup Member": {
+      "main": [[{ "node": "Read Payments For Idempotency", "type": "main", "index": 0 }]]
+    },
+    "Read Payments For Idempotency": {
+      "main": [[{ "node": "Check Idempotency & Compute Expiry", "type": "main", "index": 0 }]]
+    },
+    "Check Idempotency & Compute Expiry": {
+      "main": [[{ "node": "IF Duplicate Payment", "type": "main", "index": 0 }]]
+    },
+    "IF Duplicate Payment": {
+      "main": [
+        [{ "node": "Respond 200 Duplicate", "type": "main", "index": 0 }],
+        [{ "node": "Update Member Expiry & Status", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update Member Expiry & Status": {
+      "main": [[{ "node": "Append Payments Row", "type": "main", "index": 0 }]]
+    },
+    "Append Payments Row": {
+      "main": [[{ "node": "Respond Payment Success", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

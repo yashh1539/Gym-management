@@ -1,0 +1,132 @@
+{
+  "name": "W-D - Update Member",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/members/update",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "webhook_update",
+      "name": "Webhook POST /gym/members/update",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": "W0-verify-session"
+      },
+      "id": "verify_session",
+      "name": "Verify Session Sub-workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('Webhook POST /gym/members/update').first().json.body || {};\nconst session = $('Verify Session Sub-workflow').first().json;\n\nconst member_id = body.member_id;\nif (!member_id) {\n  throw new Error('400: VALIDATION_ERROR - member_id required');\n}\n\nconst patch = body.patch || {};\n\n// Staff cannot change expiry_date or payment_status\nif (session.role === 'staff' && (patch.expiry_date || patch.payment_status)) {\n  throw new Error('403: FORBIDDEN - Staff cannot modify expiry_date or payment_status directly');\n}\n\nreturn { member_id, patch, session };"
+      },
+      "id": "code_role_validate",
+      "name": "Role & Field Validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "sheetName": "Members",
+        "lookupColumn": "member_id",
+        "lookupValue": "={{ $json.member_id }}"
+      },
+      "id": "sheets_lookup_member",
+      "name": "Google Sheets Lookup Member",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "sheetName": "Members",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "name": "={{ $('Role & Field Validation').first().json.patch.name || $json.name }}",
+            "phone": "={{ $('Role & Field Validation').first().json.patch.phone !== undefined ? $('Role & Field Validation').first().json.patch.phone : $json.phone }}",
+            "plan": "={{ $('Role & Field Validation').first().json.patch.plan || $json.plan }}",
+            "fee": "={{ $('Role & Field Validation').first().json.patch.fee !== undefined ? $('Role & Field Validation').first().json.patch.fee : $json.fee }}",
+            "expiry_date": "={{ $('Role & Field Validation').first().json.patch.expiry_date || $json.expiry_date }}",
+            "payment_status": "={{ $('Role & Field Validation').first().json.patch.payment_status || $json.payment_status }}"
+          }
+        }
+      },
+      "id": "sheets_update_member",
+      "name": "Google Sheets Update Member",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetName": "AuditLog",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ts": "={{ new Date().toISOString() }}",
+            "user_id": "={{ $('Role & Field Validation').first().json.session.uid }}",
+            "action": "UPDATE_MEMBER",
+            "member_id": "={{ $('Role & Field Validation').first().json.member_id }}",
+            "before": "={{ JSON.stringify($('Google Sheets Lookup Member').first().json) }}",
+            "after": "={{ JSON.stringify($('Role & Field Validation').first().json.patch) }}",
+            "request_id": "={{ require('crypto').randomUUID() }}"
+          }
+        }
+      },
+      "id": "sheets_audit_log",
+      "name": "Append Audit Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, data: { updated: true, member_id: $('Role & Field Validation').first().json.member_id }, request_id: require('crypto').randomUUID() }) }}"
+      },
+      "id": "respond_success",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1560, 300]
+    }
+  ],
+  "connections": {
+    "Webhook POST /gym/members/update": {
+      "main": [[{ "node": "Verify Session Sub-workflow", "type": "main", "index": 0 }]]
+    },
+    "Verify Session Sub-workflow": {
+      "main": [[{ "node": "Role & Field Validation", "type": "main", "index": 0 }]]
+    },
+    "Role & Field Validation": {
+      "main": [[{ "node": "Google Sheets Lookup Member", "type": "main", "index": 0 }]]
+    },
+    "Google Sheets Lookup Member": {
+      "main": [[{ "node": "Google Sheets Update Member", "type": "main", "index": 0 }]]
+    },
+    "Google Sheets Update Member": {
+      "main": [[{ "node": "Append Audit Log", "type": "main", "index": 0 }]]
+    },
+    "Append Audit Log": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

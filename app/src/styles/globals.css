@@ -1,0 +1,144 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   DESIGN TOKENS — Light Theme (default)
+   ============================================================ */
+:root {
+  /* Primary (Blue) — WCAG AA compliant pairs */
+  --color-primary-50: #eff6ff;
+  --color-primary-100: #dbeafe;
+  --color-primary-200: #bfdbfe;
+  --color-primary-300: #93c5fd;
+  --color-primary-400: #60a5fa;
+  --color-primary-500: #3b82f6;
+  --color-primary-600: #2563eb;
+  --color-primary-700: #1d4ed8;
+  --color-primary-800: #1e40af;
+  --color-primary-900: #1e3a8a;
+  --color-primary-950: #172554;
+
+  /* Surfaces */
+  --color-surface: #ffffff;
+  --color-surface-raised: #f8fafc;
+  --color-surface-overlay: #f1f5f9;
+
+  /* Text on surfaces */
+  --color-on-surface: #0f172a;
+  --color-on-surface-muted: #64748b;
+  --color-on-primary: #ffffff;
+
+  /* Borders */
+  --color-border: #e2e8f0;
+
+  /* Status colors — text + background pairs, AA compliant */
+  --color-status-active: #15803d;
+  --color-status-active-bg: #dcfce7;
+  --color-status-expiring: #b45309;
+  --color-status-expiring-bg: #fef3c7;
+  --color-status-expired: #dc2626;
+  --color-status-expired-bg: #fee2e2;
+  --color-status-pending: #7c3aed;
+  --color-status-pending-bg: #ede9fe;
+}
+
+/* ============================================================
+   DARK THEME
+   ============================================================ */
+.dark {
+  --color-primary-50: #172554;
+  --color-primary-100: #1e3a8a;
+  --color-primary-200: #1e40af;
+  --color-primary-300: #1d4ed8;
+  --color-primary-400: #2563eb;
+  --color-primary-500: #3b82f6;
+  --color-primary-600: #60a5fa;
+  --color-primary-700: #93c5fd;
+  --color-primary-800: #bfdbfe;
+  --color-primary-900: #dbeafe;
+  --color-primary-950: #eff6ff;
+
+  --color-surface: #0f172a;
+  --color-surface-raised: #1e293b;
+  --color-surface-overlay: #334155;
+
+  --color-on-surface: #f1f5f9;
+  --color-on-surface-muted: #94a3b8;
+  --color-on-primary: #0f172a;
+
+  --color-border: #334155;
+
+  --color-status-active: #4ade80;
+  --color-status-active-bg: #052e16;
+  --color-status-expiring: #fbbf24;
+  --color-status-expiring-bg: #451a03;
+  --color-status-expired: #f87171;
+  --color-status-expired-bg: #450a0a;
+  --color-status-pending: #a78bfa;
+  --color-status-pending-bg: #2e1065;
+}
+
+/* ============================================================
+   BASE STYLES
+   ============================================================ */
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    font-size: 16px;
+  }
+
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  /* Respect reduced motion */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  /* Focus rings for keyboard navigation */
+  :focus-visible {
+    outline: 2px solid var(--color-primary-500);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* Remove default focus styles for mouse users */
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+}
+
+@layer components {
+  /* Status badges */
+  .badge-active {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
+    color: var(--color-status-active);
+    background: var(--color-status-active-bg);
+  }
+  .badge-expiring {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
+    color: var(--color-status-expiring);
+    background: var(--color-status-expiring-bg);
+  }
+  .badge-expired {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
+    color: var(--color-status-expired);
+    background: var(--color-status-expired-bg);
+  }
+  .badge-pending {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
+    color: var(--color-status-pending);
+    background: var(--color-status-pending-bg);
+  }
+}

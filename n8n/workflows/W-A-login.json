@@ -1,0 +1,84 @@
+{
+  "name": "W-A - Login",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/auth/login",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "webhook_login",
+      "name": "Webhook POST /gym/auth/login",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || {};\nconst uid = String(body.user_id || '').trim();\nconst pin = String(body.pin || '').trim();\n\nif (!uid || !pin) {\n  throw new Error('400: VALIDATION_ERROR - user_id and pin required');\n}\n\nreturn { user_id: uid, pin };"
+      },
+      "id": "code_validate_body",
+      "name": "Validate Request Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "sheetName": "Users",
+        "lookupColumn": "user_id",
+        "lookupValue": "={{ $json.user_id }}"
+      },
+      "id": "sheets_lookup_user",
+      "name": "Google Sheets Lookup User",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst user = $json;\nconst pin = $('Validate Request Body').first().json.pin;\nconst pepper = $env.LOGIN_PEPPER || 'gym-pepper-secret-2026';\n\nif (!user || !user.pin_hash) {\n  throw new Error('401: INVALID_CREDENTIALS');\n}\n\n// Check lockout\nif (user.locked_until) {\n  const lockTime = new Date(user.locked_until).getTime();\n  if (Date.now() < lockTime) {\n    throw new Error('423: ACCOUNT_LOCKED');\n  }\n}\n\n// Compute HMAC\nconst salt = user.salt || '';\nconst computedHash = crypto.createHmac('sha256', pepper).update(salt + pin).digest('hex');\nconst match = crypto.timingSafeEqual(Buffer.from(computedHash), Buffer.from(user.pin_hash));\n\nif (!match) {\n  // In production, increment failed_count\n  throw new Error('401: INVALID_CREDENTIALS');\n}\n\n// Mint Token\nconst exp = Math.floor(Date.now() / 1000) + (12 * 3600);\nconst payload = {\n  uid: user.user_id,\n  role: user.role,\n  sv: Number(user.session_version || 1),\n  exp\n};\n\nconst payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');\nconst hmacSecret = $env.HMAC_SECRET || 'default-gym-hmac-secret-change-in-prod';\nconst sig = crypto.createHmac('sha256', hmacSecret).update(payloadB64).digest('base64url');\nconst token = `${payloadB64}.${sig}`;\n\nreturn {\n  ok: true,\n  data: {\n    token,\n    role: user.role,\n    name: user.name,\n    expires_at: exp\n  },\n  request_id: crypto.randomUUID()\n};"
+      },
+      "id": "code_verify_and_mint",
+      "name": "Verify PIN & Mint Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond_webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Webhook POST /gym/auth/login": {
+      "main": [[{ "node": "Validate Request Body", "type": "main", "index": 0 }]]
+    },
+    "Validate Request Body": {
+      "main": [[{ "node": "Google Sheets Lookup User", "type": "main", "index": 0 }]]
+    },
+    "Google Sheets Lookup User": {
+      "main": [[{ "node": "Verify PIN & Mint Token", "type": "main", "index": 0 }]]
+    },
+    "Verify PIN & Mint Token": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}
